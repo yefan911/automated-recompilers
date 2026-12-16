@@ -155,3 +155,39 @@ def test_cli_propagates_compiler_failure(console, tmp_path, monkeypatch, capsys)
     assert "Compilation failed" in output
     assert "RECOMPILATION COMPLETE" not in output
 
+
+@pytest.mark.parametrize("console", ["Game Boy Advance", "Nintendo 64", "PlayStation 1", "Super Nintendo"])
+def test_cli_isolated_output_preserves_existing_build(console, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / "build" / "test_recompiled.c"
+    existing.parent.mkdir()
+    existing.write_text("previous generated source")
+    target = tmp_path / "separate output"
+    monkeypatch.setattr(recompile, "inspect_file", lambda path: {"console": console, "filename": "test.rom"})
+    for name in ("lift_rom_to_c", "lift_mips_rom_to_c", "lift_snes_rom_to_c"):
+        monkeypatch.setattr(recompile, name, lambda *args, **kwargs: "int main(void) { return 0; }")
+    paths = []
+    monkeypatch.setattr(recompile, "compile_c_to_exe", lambda source, binary: paths.append((source, binary)) or True)
+    assert recompile.main(["test.rom", "--output-dir", str(target)]) == 0
+    output = capsys.readouterr().out
+    if console != "Super Nintendo":
+        assert "Run with live desktop display window" in output
+        assert "--window" in output
+    if console in {"Nintendo 64", "PlayStation 1"}:
+        assert "test.exe" in output
+        assert "--window" in output
+        assert ".\\C:" not in output
+    assert (target / "test_recompiled.c").is_file()
+    assert paths == [(str(target / "test_recompiled.c"), str(target / "test.exe"))]
+    assert existing.read_text() == "previous generated source"
+
+
+def test_cli_preserves_ps_x_exe_when_output_matches_input(tmp_path, monkeypatch):
+    rom = tmp_path / "game.exe"
+    original = b"PS-X EXE" + bytes(2040)
+    rom.write_bytes(original)
+    monkeypatch.setattr(recompile, "inspect_file", lambda path: {"console": "PlayStation 1", "filename": "game.exe"})
+    monkeypatch.setattr(recompile, "lift_mips_rom_to_c", lambda *args, **kwargs: pytest.fail("Input collision must be detected before lifting"))
+    assert recompile.main([str(rom), "--output-dir", str(tmp_path)]) == 1
+    assert rom.read_bytes() == original
+

@@ -10,6 +10,7 @@ static inline void snes_init_context(SnesCpuContext* ctx) {
     ctx->spc700_ports[0] = 0xAA;
     ctx->spc700_ports[1] = 0xBB;
     ctx->m7a = ctx->m7d = 0x0100;
+    ctx->io[0x2100] = 0x80;
 }
 static inline void snes_set_nz(SnesCpuContext* ctx, uint16_t value, unsigned bits) {
     uint16_t mask = bits == 8 ? 0xFF : 0xFFFF;

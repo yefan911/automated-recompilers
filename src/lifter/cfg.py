@@ -34,6 +34,7 @@ class BasicBlock:
     is_terminal: bool = False
     terminator_type: str = "BRANCH"
     is_indirect: bool = False
+    is_thumb: bool = False
     jump_table: Optional[JumpTableInfo] = None
 
     @property

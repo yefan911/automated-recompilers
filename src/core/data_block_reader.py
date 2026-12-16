@@ -188,7 +188,7 @@ class N64Reader(DataBlockReader):
         magic = self.data[:4]
         self.swap_unit = 4 if magic == b"\x40\x12\x37\x80" else 2 if magic == b"\x37\x80\x40\x12" else 1
         if info:
-            ep = int(info["entry_point"], 16)
+            ep = int(info.get("boot_entry_point", info["entry_point"]), 16)
             code_offset = 0x1000 if self.file_size > 0x1000 else 0x400
             self.base_vram = (ep - code_offset) & 0xFFFFFFFF
         else:

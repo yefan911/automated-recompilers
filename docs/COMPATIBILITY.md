@@ -4,6 +4,18 @@ Last reviewed: **2026-11-13**, against published `main` at [`70251fd`](https://g
 
 The recompiler currently provides **four prototype recompilation targets and one detection-only target**. Compatibility depends on the game's instructions, memory layout, and hardware use. Generating C or successfully running a bounded boot sequence does not establish complete game playability.
 
+**Local GBA update (2026-11-13):** The current working tree additionally implements timer-driven Direct Sound A/B and PSG mixing, Windows audio playback, and portable `--audio file.wav` capture. BIOS asset decompression and CpuFastSet transfer corrections restore PGA Tour's course sky/cloud background. The existing exported PGA ROM array was verified byte-for-byte against the input. These local changes do not establish complete gameplay, save support, or published-release compatibility.
+
+**Local N64, PS1, and SNES update (2026-11-14):** All four targets now pass the [native homebrew framebuffer validator](CONSOLE_VALIDATION.md), checking expected pixels after native guest execution. The full Windows suite passes 285 tests; refreshed packaged executables also pass all four framebuffer programs and strict generated-C checks. The following additions are local development results:
+
+| Target | Added and tested behavior | Commercial-ROM result and remaining limit |
+| --- | --- | --- |
+| N64 | Full cartridge preservation, PI DMA, VI framebuffer scanout, 64-bit general registers, RAM-code fallback, and recognized CIC6103/6106 boot-address correction with a 1 MiB initial load | Yoshi reaches game code at `0x8008E380` and fails explicitly on unsupported COP1/FPU instruction `0x4442F800`. FPU, RSP/RDP tasks, PIF/controllers, audio, and full game compatibility remain incomplete. |
+| PS1 | GP0/GP1 VRAM uploads/fills/copies, untextured primitives, GPU/OTC DMA, 15/24-bit display scanout, 2 MiB RAM mirrors, and critical-section BIOS syscalls | Need for Speed's boot executable compiles and passes the critical-section calls, then fails explicitly at unavailable BIOS vector `0x000000B0` with exit code 1. No commercial framebuffer is verified. Textured GPU drawing, disc streaming, SPU, broader BIOS/exception services, IRQ/timers, and complete gameplay remain incomplete. |
+| SNES | Planar backgrounds/sprites and prototype Mode 7, DMA/VRAM remapping, width-safe CPU fallback, PAL status/timing, cartridge SRAM mirroring, and separate SPC700 upload ports | The PAL Super Mario All-Stars/World image passes its region check and renders the Nintendo coin/logo. Uploaded APU data is preserved; SPC700 program execution/audio and complete intro/gameplay remain unverified. |
+
+The older matrices below describe the published baseline. Local test results do not establish compatibility for untested games or existing downloadable releases.
+
 ## Status definitions
 
 | Status | Meaning |

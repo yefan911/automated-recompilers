@@ -1,6 +1,7 @@
 import os
 import pytest
 from src.core.data_block_reader import create_block_reader
+from src.core.rom_detector import inspect_file
 
 def test_snes_lorom_reader(tmp_path):
     rom_path = "roms/snes/Super Mario All-Stars and Super Mario World (axekin.com).sfc"
@@ -65,8 +66,10 @@ def test_n64_reader(tmp_path):
         with open(rom_path, "wb") as f:
             f.write(hdr)
 
-    reader = create_block_reader(rom_path)
-    # 0x80200400 maps to offset 0x1000
-    off = reader.vram_to_offset(0x80200400)
-    assert off == 0x1000
+    info = inspect_file(rom_path)
+    # Yoshi's recognized CIC6106 subtracts2MiB from its raw header PC.
+    # Synthetic unknown IPL3 preserves the raw header address.
+    boot = int(info.get("boot_entry_point", info["entry_point"]), 16)
+    with create_block_reader(rom_path) as reader:
+        assert reader.vram_to_offset(boot) == 0x1000
 
