@@ -15,6 +15,9 @@ dist/
 build/pyinstaller/
 build/social/
 social-state/
+build/game-display/
+build/gba_validation/
+build/console-validation/
 
 # Python virtual environments
 .venv/

@@ -117,7 +117,7 @@ class ThumbLifter:
                     ir_ops.append({
                         "pc": instr_pc,
                         "op": "BX",
-                        "c_code": f"return ctx->r[{rs}]; /* bx r{rs} */"
+                        "c_code": f"ctx->cpsr = (ctx->cpsr & ~0x20u) | ((ctx->r[{rs}] & 1) << 5); return ctx->r[{rs}]; /* bx r{rs} */"
                     })
                     break
                 elif sub_op == 2: # MOV high

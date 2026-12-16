@@ -4,6 +4,7 @@ Multi-Console Test ROM Generator
 Generates clean, synthetic, legal homebrew test ROMs for all supported consoles:
 - Game Boy Advance (GBA): ARM7TDMI + Thumb-16 Mode 3 display test
 - Nintendo 64 (N64): Big-endian .z64 MIPS III with header, CRC, entry code
+- PlayStation 1 (PS1): PS-X EXE with GPU-generated color quadrants
 - Super Nintendo (SNES): 16-bit 65816 LoROM with header, reset vector, native mode
 - Nintendo Entertainment System (NES): iNES format with PRG/CHR ROM and 6502 code
 """
@@ -174,6 +175,91 @@ def create_snes_test_rom(output_path: str = "roms/test/hello_snes.sfc") -> str:
     return output_path
 
 
+def create_n64_display_test_rom(output_path: str = "roms/test/display_n64.z64") -> str:
+    """Create a VI test displaying red, green and blue pixels from guest RDRAM."""
+    create_n64_test_rom(output_path)
+    with open(output_path, "rb") as stream:
+        rom = bytearray(stream.read())
+    code = [
+        0x3C08A440, 0x24090002, 0xAD090000,  # VI RGBA5551 mode.
+        0x3C090010, 0xAD090004, 0x24090140, 0xAD090008,  # Origin $100000, stride 320.
+        0x3C088010, 0x3409F801, 0xA5090000,  # Red.
+        0x340907C1, 0xA5090002, 0x3409003F, 0xA5090004,  # Green, blue.
+        0x1000FFFF, 0,  # Stable BEQ self, NOP delay slot.
+    ]
+    rom[0x1000:0x1000 + len(code) * 4] = struct.pack(f">{len(code)}I", *code)
+    with open(output_path, "wb") as stream:
+        stream.write(rom)
+    return output_path
+
+
+def create_snes_display_test_rom(output_path: str = "roms/test/display_snes.sfc") -> str:
+    """Create a planar BG1 tile test with alternating red and blue columns."""
+    create_snes_test_rom(output_path)
+    with open(output_path, "rb") as stream:
+        rom = bytearray(stream.read())
+    code = bytearray([0x78])  # SEI; emulation mode keeps the accumulator 8-bit.
+
+    def write(register, value):
+        code.extend((0xA9, value, 0x8D, register & 255, register >> 8))
+
+    for register, value in ((0x2100, 0x80), (0x2105, 0), (0x2107, 4),
+                            (0x210B, 0), (0x212C, 1), (0x2115, 0x80),
+                            (0x2116, 0), (0x2117, 0)):
+        write(register, value)
+    for _ in range(8):
+        write(0x2118, 0xAA)
+        write(0x2119, 0)
+    write(0x2121, 0)
+    for value in (0, 0x7C, 0x1F, 0):
+        write(0x2122, value)
+    write(0x2100, 15)
+    loop = 0x8000 + len(code)
+    code.extend((0x4C, loop & 255, loop >> 8))
+    rom[:len(code)] = code
+    with open(output_path, "wb") as stream:
+        stream.write(rom)
+    return output_path
+
+
+def create_ps1_test_rom(output_path: str = "roms/test/hello_ps1.exe") -> str:
+    """Create a BIOS-independent PS-X EXE that draws red/green/blue GPU regions."""
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    entry = 0x80010000
+    instructions = []
+
+    def load(register, value):
+        instructions.extend((0x3C000000 | register << 16 | value >> 16,
+                             0x34000000 | register << 21 | register << 16 | value & 0xFFFF))
+
+    def write(port, value):
+        load(8, port)
+        load(9, value)
+        instructions.append(0xAD090000)  # SW t1, 0(t0)
+
+    for value in (0x03000000, 0x08000001, 0x05000000):
+        write(0x1F801814, value)
+    for packet in ((0x020000FF, 0, 0x007800A0),
+                   (0x0200FF00, 0x000000A0, 0x007800A0),
+                   (0x02FF0000, 0x00780000, 0x00780140)):
+        for value in packet:
+            write(0x1F801810, value)
+    load(8, 0x80001000)
+    instructions.extend((0x2402002A, 0xAD020000))  # v0=42; SW v0,0(t0)
+    loop = entry + len(instructions) * 4
+    instructions.extend((0x08000000 | (loop >> 2 & 0x03FFFFFF), 0))
+    payload = struct.pack(f"<{len(instructions)}I", *instructions)
+    payload += bytes((-len(payload)) % 2048)
+    header = bytearray(2048)
+    header[:8] = b"PS-X EXE"
+    struct.pack_into("<I", header, 0x10, entry)
+    struct.pack_into("<II", header, 0x18, entry, len(payload))
+    struct.pack_into("<I", header, 0x30, 0x801FFF00)
+    with open(output_path, "wb") as stream:
+        stream.write(header + payload)
+    return output_path
+
+
 def create_nes_test_rom(output_path: str = "roms/test/hello_nes.nes") -> str:
     """Generates a standalone, valid iNES 1.0 (.nes) ROM with 32KB PRG, 8KB CHR, and 6502 code."""
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -214,12 +300,13 @@ def create_nes_test_rom(output_path: str = "roms/test/hello_nes.nes") -> str:
 
 
 def create_all_test_roms(test_dir: str = "roms/test"):
-    """Generates test ROMs for all supported consoles except PS1."""
+    """Generates test images for implemented consoles and the NES detector."""
     os.makedirs(test_dir, exist_ok=True)
     paths = {
         "gba": create_enhanced_gba_rom(os.path.join(test_dir, "hello_gba.gba")),
         "n64": create_n64_test_rom(os.path.join(test_dir, "hello_n64.z64")),
         "snes": create_snes_test_rom(os.path.join(test_dir, "hello_snes.sfc")),
+        "ps1": create_ps1_test_rom(os.path.join(test_dir, "hello_ps1.exe")),
         "nes": create_nes_test_rom(os.path.join(test_dir, "hello_nes.nes")),
     }
     return paths
@@ -230,7 +317,7 @@ create_gba_test_rom = create_enhanced_gba_rom
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Multi-Console Test ROM Generator")
-    parser.add_argument("--console", choices=["gba", "n64", "snes", "nes", "all"], default="all")
+    parser.add_argument("--console", choices=["gba", "n64", "ps1", "snes", "nes", "all"], default="all")
     parser.add_argument("--outdir", default="roms/test")
     args = parser.parse_args()
 
@@ -242,5 +329,7 @@ if __name__ == "__main__":
         create_n64_test_rom(os.path.join(args.outdir, "hello_n64.z64"))
     elif args.console == "snes":
         create_snes_test_rom(os.path.join(args.outdir, "hello_snes.sfc"))
+    elif args.console == "ps1":
+        create_ps1_test_rom(os.path.join(args.outdir, "hello_ps1.exe"))
     elif args.console == "nes":
         create_nes_test_rom(os.path.join(args.outdir, "hello_nes.nes"))

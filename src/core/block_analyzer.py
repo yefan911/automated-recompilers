@@ -158,7 +158,7 @@ class BlockDataAnalyzer:
         self.is_gba = "Game Boy Advance" in console
         self.is_ps1 = "PlayStation 1" in console
         self.is_snes = "Super Nintendo" in console
-        self.entry_vram = int(self.info.get("entry_point") or "0", 16)
+        self.entry_vram = int(self.info.get("boot_entry_point", self.info.get("entry_point")) or "0", 16)
         self.reader = create_block_reader(filepath) if any((self.is_n64, self.is_gba, self.is_ps1, self.is_snes)) else None
         self.entry_rom_offset = self.reader.vram_to_offset(self.entry_vram) if self.reader else 0
 

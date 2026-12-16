@@ -26,6 +26,21 @@ from src.modding.widescreen import WidescreenPatcher, AspectRatio, WidescreenMod
 from src.modding.texture_manager import TextureManager
 from src.modding.hook_manager import HookManager
 
+
+def _format_run_command(executable: str, *arguments: str) -> str:
+    """Render a copy-pasteable executable command for the current shell."""
+    absolute = os.path.abspath(executable)
+    try:
+        path = os.path.relpath(absolute, os.getcwd())
+    except ValueError:
+        path = absolute
+    if not os.path.isabs(path) and not path.startswith("."):
+        path = f".{os.sep}{path}"
+    if any(character.isspace() for character in path):
+        path = f'& "{path}"' if os.name == "nt" else f'"{path}"'
+    return " ".join((path, *arguments))
+
+
 def apply_modding_enhancements(c_code: str, console: str, widescreen_ratio=None, texture_pack_dir=None, enable_hooks=False) -> str:
     headers = []
     if widescreen_ratio:
@@ -59,6 +74,7 @@ def _main(argv=None) -> int:
     parser.add_argument("--gui", "--ui", "-g", action="store_true")
     parser.add_argument("--blocks", "-b", "--inspect", action="store_true")
     parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--output-dir", default="build", help="Directory for generated C and executable files (default: build)")
     parser.add_argument("--max-blocks", type=int, default=2500)
     parser.add_argument("--widescreen", nargs="?", const="16:9")
     parser.add_argument("--load-textures")
@@ -133,10 +149,13 @@ def _main(argv=None) -> int:
             print(f"  * {k.replace('_', ' ').title()}: {v}")
 
     console = info.get("console", "")
-    os.makedirs("build", exist_ok=True)
+    os.makedirs(options.output_dir, exist_ok=True)
     base_name = os.path.splitext(info["filename"])[0]
-    out_c_path = os.path.join("build", f"{base_name}_recompiled.c")
-    out_exe_path = os.path.join("build", f"{base_name}.exe")
+    out_c_path = os.path.join(options.output_dir, f"{base_name}_recompiled.c")
+    out_exe_path = os.path.join(options.output_dir, f"{base_name}.exe")
+    if not no_build and os.path.normcase(os.path.abspath(rom_path)) == os.path.normcase(os.path.abspath(out_exe_path)):
+        print("Error: Native executable would overwrite the input image. Choose a different --output-dir.")
+        return 1
 
     if "Game Boy Advance" in console:
         print("\n========================================================")
@@ -174,7 +193,7 @@ def _main(argv=None) -> int:
         print("\n========================================================")
         print("  [2/4] Recursive Control Flow Graph (CFG) Disassembly (MIPS)")
         print("========================================================")
-        raw_ep = info.get("entry_point")
+        raw_ep = info.get("boot_entry_point", info.get("entry_point"))
         ep = int(raw_ep, 16) if isinstance(raw_ep, str) and raw_ep.startswith("0x") else None
         print(f"Traversing execution paths from entry vector {raw_ep} (max {max_blocks} blocks)...")
         c_code = lift_mips_rom_to_c(rom_path, entry_point=ep, max_blocks=max_blocks)
@@ -198,7 +217,9 @@ def _main(argv=None) -> int:
                 print("========================================================")
                 print("Your game ROM has been compiled into a standalone native binary!")
                 print(f"\nRun the recompiled game:")
-                print(f"    .{os.sep}{out_exe_path}\n")
+                print(f"    {_format_run_command(out_exe_path)}")
+                print(f"\nRun with live desktop display window (720x480):")
+                print(f"    {_format_run_command(out_exe_path, '--window')}\n")
             else:
                 print("Compilation failed. See compiler output above.")
                 return 1

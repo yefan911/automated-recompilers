@@ -4,11 +4,17 @@ This document outlines the development milestones, architecture targets, and tas
 
 ## Current implementation status — 2026-11-07
 
-The framework provides ROM inspection, static C generation, and prototype runtimes. The baseline audit was merged in **PR #19**. Current local validation passes **200 tests on Windows/Python 3.13**, including generated C execution for instruction semantics, cartridge reads, memory bounds, modding helpers, failure handling, and packed PS1 GTE screen coordinates. CI now covers Python 3.10–3.13 on Ubuntu and Windows. Validation results and the handoff are recorded in [COORDINATION.md](COORDINATION.md).
+**GBA update — 2026-11-13:** Sound and BIOS asset repairs pass **236 tests on Windows/Python 3.13**, strict Clang checks for Windows/headless generated C, actual Windows waveOut queue/cleanup checks, and packaged executable smoke tests. The rebuilt PGA Tour course now shows its sky/cloud background. The details below retain earlier milestone history.
+
+**Other-console update — 2026-11-14:** User-directed N64, PS1, and SNES subagents implemented real framebuffer paths and native regressions. N64 preserves cartridges, supports PI DMA and VI scanout, uses 64-bit registers and RAM-code fallback, and corrects recognized CIC boot biases. PS1 supports GPU VRAM commands, DMA, RAM mirrors, and critical-section BIOS calls. SNES supports planar PPU rendering, DMA, runtime register widths, PAL/cartridge SRAM metadata, and SPC700 upload handshakes. `py scripts/validate_consoles.py` builds one synthetic test game for each target and verifies its output pixels; all four programs pass. Commercial gameplay remains incomplete: Yoshi currently stops at unsupported FPU code; Need for Speed stops at unavailable BIOS vector `0x000000B0`; the PAL Mario image reaches the Nintendo logo but complete intro/gameplay is unverified. See [native validation](docs/CONSOLE_VALIDATION.md) and [compatibility](docs/COMPATIBILITY.md) for commands and evidence.
+
+The framework provides ROM inspection, static C generation, and prototype runtimes. The baseline audit was merged in **PR #19**. Current local validation passes **204 tests on Windows/Python 3.13**, including generated C execution for instruction semantics, cartridge reads, memory bounds, modding helpers, failure handling, packed PS1 GTE screen coordinates, and GBA hybrid execution/DMA/interrupt/graphics regressions. CI now covers Python 3.10–3.13 on Ubuntu and Windows. Validation results and the handoff are recorded in [COORDINATION.md](COORDINATION.md).
 
 The [public browser demo](https://yefan911.github.io/automated-recompilers/) loads the bundled GBA homebrew's generated CFG and selectable C blocks. It also provides selected JavaScript instruction examples and the native framebuffer result. Repository topics, demo links, social preview assets, and a focused [launch kit](docs/LAUNCH_KIT.md) support community discovery.
 
-The studio viewport displays ROM data and native GBA framebuffer snapshots. Continuous guest framebuffer streaming into the studio, accurate graphics across all consoles, host audio, and commercial game playability remain open work. Opcode coverage measures recognized instructions; architectural behavior is checked separately by executing generated C.
+The studio viewport displays ROM data and native GBA framebuffer snapshots. GBA audio now has Windows playback and portable WAV capture. Continuous guest framebuffer streaming into the studio, accurate graphics across all consoles, audio for other console targets, and complete commercial game playability remain open work. Opcode coverage measures recognized instructions; architectural behavior is checked separately by executing generated C.
+
+The GBA native window now renders the locally tested PGA Tour ROM through language selection, title, main menu, and a course scene. Its AOT blocks share an ARMv4T fallback for unresolved branches and RAM code, a DMA/interrupt bus, and background/sprite composition. Direct Win32 window captures and controller messages verified these screens during a 1,200-frame run. GBA timing, timers, BIOS coverage, object windows, and complete gameplay compatibility still need further work; this result does not establish compatibility for other games or consoles.
 
 ---
 
@@ -84,8 +90,10 @@ The table records team domains for work that can be assigned to in-terminal suba
   - Mode 3 framebuffer conversion is verified by the homebrew snapshot test. Tile and palette rendering paths are present.
 - [ ] **Accurate PPU Composition and Affine Layers**:
   - Complete background priorities, transparency, affine addressing, sprites, windows, and palette behavior with visual regressions.
-- [ ] **GBA DMA Audio and Host Streaming**:
-  - FIFO A register storage is present. FIFO B, DMA scheduling, mixing, and host audio output remain to be connected.
+- [x] **Prototype GBA DMA Audio and Host Streaming**:
+  - Timer-driven FIFO A/B consumption, 16-byte DMA refills, stereo routing, PSG tone/wave/noise channels, and Windows waveOut playback. `--audio` captures 32,768 Hz stereo WAV; `--mute` disables host playback. Hardware timing and synthesis remain approximate.
+- [x] **GBA BIOS Asset Decompression**:
+  - LZ77, run-length, 4/8-bit Huffman, and differential decoding, with halfword VRAM writes and malformed-stream failures. CpuSet alignment and CpuFastSet eight-word transfers are implemented. PGA Tour's exported 8 MiB ROM is byte-identical to its input; its course background now includes the missing sky/cloud assets.
 
 ### Track D: SNES Mode 7 & SPC700 Sound APU (Coworker 54)
 - [x] **Generated GBA CFG Browser Explorer**:

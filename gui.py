@@ -45,6 +45,14 @@ from src.lifter.mips_lifter import lift_mips_rom_to_c
 from src.lifter.snes_lifter import lift_snes_rom_to_c
 
 
+FRAMEBUFFER_TARGETS = {
+    "Game Boy Advance": (240, 160),
+    "Nintendo 64": (320, 240),
+    "PlayStation 1": (320, 240),
+    "Super Nintendo": (256, 224),
+}
+
+
 def calculate_entropy(data: bytes) -> float:
     """Calculates Shannon entropy of a byte sequence (0.0 to 8.0)."""
     if not data:
@@ -623,7 +631,7 @@ class RecompilerGUI(tk.Tk):
         title_box = ttk.Frame(header, style="Card.TFrame")
         title_box.pack(side="left")
         ttk.Label(title_box, text="🎮 ROM Data & Native Framebuffer Preview", style="CardTitle.TLabel").pack(anchor="w")
-        ttk.Label(title_box, text="Inspect ROM bytes or capture a GBA framebuffer after native execution", style="Muted.TLabel").pack(anchor="w")
+        ttk.Label(title_box, text="Inspect ROM bytes or capture a native framebuffer after guest execution", style="Muted.TLabel").pack(anchor="w")
 
         ctrl_bar = ttk.Frame(header, style="Card.TFrame")
         ctrl_bar.pack(side="right")
@@ -672,7 +680,7 @@ class RecompilerGUI(tk.Tk):
         draw.rectangle([w//2 - 220, h//2 - 50, w//2 + 220, h//2 + 50], fill=(24, 32, 52), outline=(56, 189, 248), width=2)
         draw.text((w//2 - 170, h//2 - 30), "AUTOMATED RECOMPILER VIEWPORT", fill=(205, 214, 244))
         draw.text((w//2 - 170, h//2), "Select a ROM, then choose ROM Data", fill=(166, 227, 161))
-        draw.text((w//2 - 170, h//2 + 22), "Native Snapshot requires a compiled GBA binary", fill=(166, 173, 200))
+        draw.text((w//2 - 170, h//2 + 22), "Native Snapshot requires a compiled console binary", fill=(166, 173, 200))
         self._display_preview_image(img)
 
     def _display_preview_image(self, img):
@@ -739,34 +747,46 @@ class RecompilerGUI(tk.Tk):
         if not HAS_PIL:
             messagebox.showwarning("Pillow Required", "Install Pillow to display native framebuffer snapshots.")
             return
-        if "Game Boy Advance" not in (self.current_rom_info or {}).get("console", ""):
-            messagebox.showwarning("GBA Snapshot", "Native framebuffer snapshots currently support compiled GBA ROMs.")
+        console = (self.current_rom_info or {}).get("console", "")
+        target = next((name for name in FRAMEBUFFER_TARGETS if name in console), None)
+        if target is None:
+            messagebox.showwarning("Snapshot Unsupported", "Native snapshots are unavailable for this console.")
             return
         if not self.recompiled_exe_path or not os.path.isfile(self.recompiled_exe_path):
             messagebox.showwarning("No Binary", "Compile this ROM before capturing its native framebuffer.")
             return
         self._set_busy(True)
-        self.viewport_status_var.set("Status: Running native GBA binary to capture a snapshot...")
-        threading.Thread(target=self._run_framebuffer_snapshot, args=(self.current_rom_path, os.path.abspath(self.recompiled_exe_path)), daemon=True).start()
+        self.viewport_status_var.set(f"Status: Running native {target} binary to capture a snapshot...")
+        threading.Thread(target=self._run_framebuffer_snapshot, args=(self.current_rom_path, os.path.abspath(self.recompiled_exe_path), target), daemon=True).start()
 
-    def _run_framebuffer_snapshot(self, rom_path, exe_path):
+    def _run_framebuffer_snapshot(self, rom_path, exe_path, target=None):
         try:
+            if target is None:
+                target = next((name for name in FRAMEBUFFER_TARGETS if name in (self.current_rom_info or {}).get("console", "")), None)
+            if target not in FRAMEBUFFER_TARGETS:
+                raise ValueError("Native framebuffer target is unsupported")
+            width, height = FRAMEBUFFER_TARGETS[target]
             with tempfile.TemporaryDirectory(prefix="recompiler-framebuffer-") as directory:
                 path = os.path.join(directory, "frame.ppm")
                 result = subprocess.run(
-                    [exe_path, "--headless", "--framebuffer", path],
-                    capture_output=True, text=True, errors="replace", timeout=15,
+                    [exe_path, "--headless", "--framebuffer", path, "--frames", "120"],
+                    capture_output=True, text=True, errors="replace", timeout=30,
                     creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                 )
-                if result.returncode != 0:
+                if result.returncode != 0 and not os.path.isfile(path):
                     raise RuntimeError(f"Native snapshot exited with code {result.returncode}: {(result.stderr or result.stdout)[-2000:]}")
-                if os.path.getsize(path) > 240 * 160 * 3 + 512:
+                if os.path.getsize(path) > width * height * 3 + 512:
                     raise ValueError("Unexpected native framebuffer file size")
                 with Image.open(path) as image:
-                    if image.format != "PPM" or image.size != (240, 160):
-                        raise ValueError("Native framebuffer must be a 240x160 PPM image")
+                    if image.format != "PPM" or image.size != (width, height):
+                        raise ValueError(f"Native framebuffer must be a {width}x{height} PPM image")
                     frame = image.convert("RGB").copy()
-            self._dispatch_ui(lambda: self._display_framebuffer_snapshot(rom_path, frame))
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout)[-2000:]
+                self._log(f"[Warn] Native {target} stopped after writing its framebuffer (exit {result.returncode}): {detail}")
+                self._dispatch_ui(lambda: self._display_framebuffer_snapshot(rom_path, target, frame, result.returncode))
+            else:
+                self._dispatch_ui(lambda: self._display_framebuffer_snapshot(rom_path, target, frame))
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             error = str(exc)
             self._log(f"[Error] Native framebuffer snapshot failed: {error}")
@@ -774,11 +794,13 @@ class RecompilerGUI(tk.Tk):
         finally:
             self._set_busy(False)
 
-    def _display_framebuffer_snapshot(self, rom_path, frame):
+    def _display_framebuffer_snapshot(self, rom_path, target, frame, returncode=0):
         if rom_path != self.current_rom_path:
             return
         self._display_preview_image(frame.resize((720, 480), Image.Resampling.NEAREST))
-        self.viewport_status_var.set("Status: Native GBA framebuffer snapshot | 240x160 | Execution completed")
+        width, height = FRAMEBUFFER_TARGETS[target]
+        suffix = " | guest stopped at unsupported hardware" if returncode else " | execution completed"
+        self.viewport_status_var.set(f"Status: Native {target} framebuffer snapshot | {width}x{height}{suffix}")
 
     def _snapshot_failed(self, rom_path, error):
         if rom_path == self.current_rom_path:
@@ -929,8 +951,9 @@ class RecompilerGUI(tk.Tk):
         ready = bool(self.recompiled_exe_path and os.path.isfile(self.recompiled_exe_path) and not self.is_busy)
         self.play_btn.config(state="normal" if ready else "disabled", text=f"▶ Run {os.path.basename(self.recompiled_exe_path)}" if ready else "Run Recompiled Game")
         self.vp_launch_btn.config(state="normal" if ready else "disabled")
-        gba = "Game Boy Advance" in (self.current_rom_info or {}).get("console", "")
-        self.vp_snapshot_btn.config(state="normal" if ready and gba and HAS_PIL else "disabled")
+        console = (self.current_rom_info or {}).get("console", "")
+        supported = any(target in console for target in FRAMEBUFFER_TARGETS)
+        self.vp_snapshot_btn.config(state="normal" if ready and supported and HAS_PIL else "disabled")
 
     def _refresh_entropy_canvas(self):
         if not self.current_rom_path or not os.path.isfile(self.current_rom_path):
@@ -1103,7 +1126,7 @@ class RecompilerGUI(tk.Tk):
                 self._log("\n========================================================")
                 self._log(f"  [2/4] Recursive Control Flow Graph Disassembly (MIPS) [Max {max_blocks} blocks]")
                 self._log("========================================================")
-                raw_ep = info.get("entry_point")
+                raw_ep = info.get("boot_entry_point", info.get("entry_point"))
                 ep = int(raw_ep, 16) if isinstance(raw_ep, str) and raw_ep.startswith("0x") else None
                 self._log(f"Traversing reachable MIPS blocks from {raw_ep}...")
                 c_code = lift_mips_rom_to_c(rom_path, entry_point=ep, max_blocks=max_blocks)

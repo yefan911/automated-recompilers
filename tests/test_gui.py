@@ -304,30 +304,51 @@ def test_old_build_results_do_not_replace_selected_rom(app):
     assert app.recompiled_exe_path is None
 
 
-def test_native_snapshot_displays_native_pixels_and_cleans_temp_file(app, monkeypatch):
-    app.current_rom_path = "homebrew.gba"
-    app.current_rom_info = gba_info(app.current_rom_path)
+@pytest.mark.parametrize("target,dimensions", list(gui.FRAMEBUFFER_TARGETS.items()))
+def test_native_snapshot_displays_console_pixels_and_cleans_temp_file(app, monkeypatch, target, dimensions):
+    rom_path = f"homebrew.{target.lower().replace(' ', '_')}"
+    app.current_rom_path = rom_path
+    app.current_rom_info = {"console": target}
     app.is_busy = True
     calls = []
 
     def run(command, **kwargs):
         calls.append((command, kwargs))
-        gui.Image.new("RGB", (240, 160), (248, 0, 0)).save(command[-1], format="PPM")
+        gui.Image.new("RGB", dimensions, (248, 0, 0)).save(command[3], format="PPM")
         return SimpleNamespace(returncode=0, stderr="", stdout="complete")
 
     monkeypatch.setattr(gui.subprocess, "run", run)
-    run_worker(lambda: app._run_framebuffer_snapshot("homebrew.gba", "game.exe"))
+    run_worker(lambda: app._run_framebuffer_snapshot(rom_path, "game.exe", target))
     assert app.viewport_image_ref is None
     app._drain_ui_events()
     assert app.viewport_image_ref.getpixel((360, 240)) == (248, 0, 0)
-    assert "Native GBA framebuffer snapshot" in app.viewport_status_var.get()
+    assert f"Native {target} framebuffer snapshot" in app.viewport_status_var.get()
     assert not app.is_busy
     command, options = calls[0]
     assert command[:3] == ["game.exe", "--headless", "--framebuffer"]
-    assert options["timeout"] == 15
+    assert command[4:] == ["--frames", "120"]
+    assert options["timeout"] == 30
     if gui.sys.platform == "win32":
         assert options["creationflags"] == subprocess.CREATE_NO_WINDOW
-    assert not os.path.exists(command[-1])
+    assert not os.path.exists(command[3])
+
+
+def test_native_snapshot_displays_frame_when_guest_stops_after_dump(app, monkeypatch):
+    app.current_rom_path = "game.z64"
+    app.current_rom_info = {"console": "Nintendo 64"}
+    app.is_busy = True
+
+    def run(command, **kwargs):
+        gui.Image.new("RGB", (320, 240), (12, 34, 56)).save(command[3], format="PPM")
+        return SimpleNamespace(returncode=1, stderr="unsupported instruction", stdout="")
+
+    monkeypatch.setattr(gui.subprocess, "run", run)
+    run_worker(lambda: app._run_framebuffer_snapshot("game.z64", "game.exe", "Nintendo 64"))
+    app._drain_ui_events()
+    assert app.viewport_image_ref.getpixel((360, 240)) == (12, 34, 56)
+    assert "unsupported hardware" in app.viewport_status_var.get()
+    assert "stopped after writing its framebuffer" in app.console_text.text
+    assert not app.is_busy
 
 
 @pytest.mark.parametrize("failure", ["exit", "timeout", "missing", "dimensions"])
@@ -341,7 +362,7 @@ def test_native_snapshot_failures_restore_gui_without_fake_frame(app, monkeypatc
         if failure == "exit":
             return SimpleNamespace(returncode=2, stderr="unsupported option", stdout="")
         if failure == "dimensions":
-            gui.Image.new("RGB", (1, 1)).save(command[-1], format="PPM")
+            gui.Image.new("RGB", (1, 1)).save(command[3], format="PPM")
         return SimpleNamespace(returncode=0, stderr="", stdout="")
 
     monkeypatch.setattr(gui.subprocess, "run", run)

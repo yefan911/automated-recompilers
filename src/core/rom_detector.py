@@ -10,6 +10,7 @@ and header metadata across GBA, N64, PS1, NES, and SNES.
 import os
 import sys
 import struct
+import zlib
 import re
 from typing import Dict, Any, Optional
 
@@ -57,13 +58,13 @@ def detect_n64(data: bytes) -> Optional[Dict[str, Any]]:
     elif magic == b'\x40\x12\x37\x80':
         endian = "Little-Endian (.n64)"
         # Convert to big endian for parsing
-        b = bytearray(data[:0x40])
+        b = bytearray(data[:min(len(data) // 4 * 4, 0x1000)])
         for i in range(0, len(b), 4):
             b[i:i+4] = b[i:i+4][::-1]
         normalized_data = bytes(b)
     elif magic == b'\x37\x80\x40\x12':
         endian = "Byte-Swapped (.v64)"
-        b = bytearray(data[:0x40])
+        b = bytearray(data[:min(len(data) // 2 * 2, 0x1000)])
         for i in range(0, len(b), 2):
             b[i], b[i+1] = b[i+1], b[i]
         normalized_data = bytes(b)
@@ -71,6 +72,15 @@ def detect_n64(data: bytes) -> Optional[Dict[str, Any]]:
         return None
 
     entry_point = struct.unpack(">I", normalized_data[0x08:0x0C])[0]
+    # Header PCs include an IPL3-specific bias for CIC 6103/6106.
+    # https://n64brew.dev/wiki/ROM_Header (Boot Address), https://n64brew.dev/wiki/IPL3
+    boot_entry_point = entry_point
+    ipl3_crc32 = zlib.crc32(normalized_data[0x40:0x1000]) if len(normalized_data) >= 0x1000 else None
+    cic = {0x6170A4A1: 6101, 0x90BB6CB5: 6102, 0x0B050EE0: 6103,
+           0x98BC2C86: 6105, 0xACC8580A: 6106}.get(ipl3_crc32)
+    bias = {6103: 0x100000, 6106: 0x200000}.get(cic, 0)
+    if bias:
+        boot_entry_point = (entry_point - bias) & 0xFFFFFFFF
     crc1 = struct.unpack(">I", normalized_data[0x10:0x14])[0]
     crc2 = struct.unpack(">I", normalized_data[0x14:0x18])[0]
     title = normalized_data[0x20:0x34].decode('latin-1', errors='ignore').strip('\x00').strip()
@@ -83,6 +93,9 @@ def detect_n64(data: bytes) -> Optional[Dict[str, Any]]:
         "architecture": "MIPS III (VR4300i 64-bit / 32-bit mode) + RSP",
         "endianness": endian,
         "entry_point": hex(entry_point),
+        "boot_entry_point": hex(boot_entry_point),
+        "cic": cic,
+        "ipl3_crc32": hex(ipl3_crc32) if ipl3_crc32 is not None else None,
         "crc1": hex(crc1),
         "crc2": hex(crc2),
         "title": title,
